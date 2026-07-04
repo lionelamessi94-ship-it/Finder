@@ -1,0 +1,845 @@
+-- ══════════════════════════════════════════════════════
+--   PSL v2  ·  Private Server Loader
+--   Delta Executor  ·  Mobile-first, minimalist dark UI
+-- ══════════════════════════════════════════════════════
+
+local Players          = game:GetService("Players")
+local TweenService     = game:GetService("TweenService")
+local RunService       = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local SoundService     = game:GetService("SoundService")
+local Lighting         = game:GetService("Lighting")
+local Debris           = game:GetService("Debris")
+
+local player    = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+-- ─── Очистка ──────────────────────────────────────────
+if playerGui:FindFirstChild("PSL2") then playerGui.PSL2:Destroy() end
+do local b = Lighting:FindFirstChild("PSL2_Blur") if b then b:Destroy() end end
+
+-- ══════════════════════════════════════════════════════
+--  ROOT GUI  — Modal блокирует весь ввод под ним
+-- ══════════════════════════════════════════════════════
+local Root             = Instance.new("ScreenGui")
+Root.Name              = "PSL2"
+Root.ResetOnSpawn      = false
+Root.IgnoreGuiInset    = true
+Root.DisplayOrder      = 10000   -- выше всего
+Root.ZIndexBehavior    = Enum.ZIndexBehavior.Sibling
+Root.Parent            = playerGui
+
+-- Полноэкранный блокирующий слой — TextButton поглощает ВСЕ нажатия
+local blocker          = Instance.new("TextButton")
+blocker.Name           = "Blocker"
+blocker.Size           = UDim2.new(1, 0, 1, 0)
+blocker.BackgroundTransparency = 1
+blocker.Text           = ""
+blocker.Modal          = true        -- блокирует ввод игры под GUI
+blocker.Active         = true        -- поглощает все касания/клики
+blocker.AutoButtonColor = false
+blocker.ZIndex         = 1
+blocker.Parent         = Root
+
+-- Blur
+local blur             = Instance.new("BlurEffect")
+blur.Name              = "PSL2_Blur"
+blur.Size              = 0
+blur.Parent            = Lighting
+TweenService:Create(blur, TweenInfo.new(0.7, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), { Size = 20 }):Play()
+
+Root.Destroying:Connect(function()
+    -- Отключить все соединения
+    for _, c in pairs(_conns) do pcall(function() c:Disconnect() end) end
+    _conns = {}
+    -- Убрать blur
+    TweenService:Create(blur, TweenInfo.new(0.4), { Size = 0 }):Play()
+    task.delay(0.5, function() pcall(function() blur:Destroy() end) end)
+end)
+
+-- ══════════════════════════════════════════════════════
+--  ЦВЕТА
+-- ══════════════════════════════════════════════════════
+local C = {
+    bg      = Color3.fromRGB( 6,  6,  6),
+    card    = Color3.fromRGB(13, 13, 13),
+    card2   = Color3.fromRGB(18, 18, 18),
+    border  = Color3.fromRGB(32, 32, 32),
+    border2 = Color3.fromRGB(44, 44, 44),
+    white   = Color3.fromRGB(255,255,255),
+    text    = Color3.fromRGB(230,230,230),
+    sub     = Color3.fromRGB(110,110,110),
+    dim     = Color3.fromRGB( 55, 55, 55),
+    ok      = Color3.fromRGB( 74,222,128),
+    warn    = Color3.fromRGB(245,158, 11),
+    err     = Color3.fromRGB(239, 68, 68),
+    inp     = Color3.fromRGB(22, 22, 22),
+}
+
+-- ══════════════════════════════════════════════════════
+--  УТИЛИТЫ
+-- ══════════════════════════════════════════════════════
+local _conns = {}
+local function reg(c) table.insert(_conns, c) end
+
+local function sound(id, vol, pitch)
+    local s = Instance.new("Sound")
+    s.SoundId = "rbxassetid://"..tostring(id)
+    s.Volume  = vol or 0.3
+    s.PlaybackSpeed = pitch or 1
+    s.RollOffMaxDistance = 0
+    s.Parent  = SoundService ; s:Play()
+    Debris:AddItem(s, 3)
+end
+local SFX = {
+    tap     = function() sound(6895079853, 0.25, 1.1) end,
+    hover   = function() sound(6895079853, 0.06, 1.8) end,
+    good    = function() sound(6895079925, 0.4,  1.0) end,
+    bad     = function() sound(9117276340,  0.3,  0.85) end,
+    hit     = function() sound(6895079853, 0.2,  0.65) end,
+}
+
+-- Быстрое создание UICorner
+local function cr(r, p)
+    local o = Instance.new("UICorner") o.CornerRadius = UDim.new(0,r) o.Parent = p return o
+end
+
+-- UIStroke
+local function st(p, col, thick, transp)
+    local o = Instance.new("UIStroke")
+    o.Color = col ; o.Thickness = thick ; o.Transparency = transp or 0 ; o.Parent = p
+    return o
+end
+
+-- TextLabel (без LetterSpacing — не поддерживается в Roblox)
+local function lbl(p, sz, pos, txt, font, ts, col, xa)
+    local o = Instance.new("TextLabel")
+    o.Size = sz ; o.Position = pos
+    o.BackgroundTransparency = 1
+    o.Text = txt ; o.Font = font ; o.TextSize = ts
+    o.TextColor3 = col or C.text
+    o.TextXAlignment = xa or Enum.TextXAlignment.Left
+    o.TextScaled = false ; o.TextWrapped = true
+    o.Parent = p
+    return o
+end
+
+-- Кнопка с hover-анимацией (увеличивается)
+local function btn(p, sz, pos, bg, txt, font, ts)
+    local b = Instance.new("TextButton")
+    b.Size = sz ; b.Position = pos
+    b.BackgroundColor3 = bg ; b.BorderSizePixel = 0
+    b.Text = txt ; b.Font = font ; b.TextSize = ts
+    b.TextColor3 = C.white ; b.AutoButtonColor = false
+    b.Parent = p
+    return b
+end
+
+local function addHover(b, nSz, nPos, hSz, hPos, nBg, hBg)
+    reg(b.MouseEnter:Connect(function()
+        SFX.hover()
+        TweenService:Create(b, TweenInfo.new(0.12, Enum.EasingStyle.Quad), {
+            Size = hSz, Position = hPos, BackgroundColor3 = hBg
+        }):Play()
+    end))
+    reg(b.MouseLeave:Connect(function()
+        TweenService:Create(b, TweenInfo.new(0.12, Enum.EasingStyle.Quad), {
+            Size = nSz, Position = nPos, BackgroundColor3 = nBg
+        }):Play()
+    end))
+end
+
+-- ══════════════════════════════════════════════════════
+--  ЭКРАН 1  —  ВВОД ССЫЛКИ
+--  Компактный под мобильный: карточка 88% ширины
+-- ══════════════════════════════════════════════════════
+local S1 = Instance.new("Frame")
+S1.Size = UDim2.new(1,0,1,0)
+S1.BackgroundColor3 = C.bg
+S1.BorderSizePixel  = 0
+S1.ZIndex = 2
+S1.Parent = Root
+
+-- Карточка по центру, 88% ширины, фиксированная высота
+local card = Instance.new("Frame")
+card.AnchorPoint = Vector2.new(0.5, 0.5)
+card.Size = UDim2.new(0.88, 0, 0, 0)   -- высота задаётся через AutomaticSize
+card.Position = UDim2.new(0.5, 0, 0.5, 0)
+card.AutomaticSize = Enum.AutomaticSize.Y
+card.BackgroundColor3 = C.card
+card.BackgroundTransparency = 1
+card.BorderSizePixel = 0
+card.ZIndex = 3
+card.Parent = S1
+cr(18, card)
+local cardStroke = st(card, C.border, 1, 0)
+
+-- Padding внутри карточки
+local cardPad = Instance.new("UIPadding")
+cardPad.PaddingTop    = UDim.new(0, 26)
+cardPad.PaddingBottom = UDim.new(0, 26)
+cardPad.PaddingLeft   = UDim.new(0, 22)
+cardPad.PaddingRight  = UDim.new(0, 22)
+cardPad.Parent        = card
+
+local cardLayout = Instance.new("UIListLayout")
+cardLayout.Padding = UDim.new(0, 14)
+cardLayout.SortOrder = Enum.SortOrder.LayoutOrder
+cardLayout.Parent = card
+
+-- Появление карточки
+card.BackgroundTransparency = 1
+TweenService:Create(card, TweenInfo.new(0.5, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+    BackgroundTransparency = 0,
+}):Play()
+
+-- ── Заголовок ─────────────────────────────────────────
+local hdrFrame = Instance.new("Frame")
+hdrFrame.Size = UDim2.new(1, 0, 0, 0)
+hdrFrame.AutomaticSize = Enum.AutomaticSize.Y
+hdrFrame.BackgroundTransparency = 1
+hdrFrame.LayoutOrder = 1
+hdrFrame.Parent = card
+
+local hdrLayout = Instance.new("UIListLayout")
+hdrLayout.Padding = UDim.new(0, 4)
+hdrLayout.SortOrder = Enum.SortOrder.LayoutOrder
+hdrLayout.Parent = hdrFrame
+
+local t1 = Instance.new("TextLabel")
+t1.Size = UDim2.new(1, 0, 0, 0)
+t1.AutomaticSize = Enum.AutomaticSize.Y
+t1.BackgroundTransparency = 1
+t1.Text = "Загрузчик\nПриватного Сервера"
+t1.Font = Enum.Font.GothamBold
+t1.TextSize = 20
+t1.TextColor3 = C.white
+t1.TextXAlignment = Enum.TextXAlignment.Left
+t1.TextWrapped = true
+t1.LayoutOrder = 1
+t1.Parent = hdrFrame
+
+local t2 = Instance.new("TextLabel")
+t2.Size = UDim2.new(1, 0, 0, 0)
+t2.AutomaticSize = Enum.AutomaticSize.Y
+t2.BackgroundTransparency = 1
+t2.Text = "Только для приватного сервера"
+t2.Font = Enum.Font.Gotham
+t2.TextSize = 12
+t2.TextColor3 = C.sub
+t2.TextXAlignment = Enum.TextXAlignment.Left
+t2.TextWrapped = true
+t2.LayoutOrder = 2
+t2.Parent = hdrFrame
+
+-- Разделитель
+local divFrame = Instance.new("Frame")
+divFrame.Size = UDim2.new(1, 0, 0, 1)
+divFrame.BackgroundColor3 = C.border
+divFrame.BorderSizePixel  = 0
+divFrame.LayoutOrder = 2
+divFrame.Parent = card
+
+-- Предупреждение
+local warnBox = Instance.new("Frame")
+warnBox.Size = UDim2.new(1, 0, 0, 0)
+warnBox.AutomaticSize = Enum.AutomaticSize.Y
+warnBox.BackgroundColor3 = Color3.fromRGB(20, 16, 5)
+warnBox.BorderSizePixel  = 0
+warnBox.LayoutOrder = 3
+warnBox.Parent = card
+cr(10, warnBox)
+st(warnBox, Color3.fromRGB(60, 42, 5), 1)
+
+local warnPad = Instance.new("UIPadding")
+warnPad.PaddingTop    = UDim.new(0, 10)
+warnPad.PaddingBottom = UDim.new(0, 10)
+warnPad.PaddingLeft   = UDim.new(0, 12)
+warnPad.PaddingRight  = UDim.new(0, 12)
+warnPad.Parent = warnBox
+
+local warnTxt = Instance.new("TextLabel")
+warnTxt.Size = UDim2.new(1, 0, 0, 0)
+warnTxt.AutomaticSize = Enum.AutomaticSize.Y
+warnTxt.BackgroundTransparency = 1
+warnTxt.Text = "⚠  Без приватного сервера загрузка будет бесконечной"
+warnTxt.Font = Enum.Font.Gotham
+warnTxt.TextSize = 11
+warnTxt.TextColor3 = C.warn
+warnTxt.TextXAlignment = Enum.TextXAlignment.Left
+warnTxt.TextWrapped = true
+warnTxt.Parent = warnBox
+
+-- ── Поле ввода ────────────────────────────────────────
+local inputSection = Instance.new("Frame")
+inputSection.Size = UDim2.new(1, 0, 0, 0)
+inputSection.AutomaticSize = Enum.AutomaticSize.Y
+inputSection.BackgroundTransparency = 1
+inputSection.LayoutOrder = 4
+inputSection.Parent = card
+
+local inputSecLayout = Instance.new("UIListLayout")
+inputSecLayout.Padding = UDim.new(0, 8)
+inputSecLayout.SortOrder = Enum.SortOrder.LayoutOrder
+inputSecLayout.Parent = inputSection
+
+local lblInput = Instance.new("TextLabel")
+lblInput.Size = UDim2.new(1, 0, 0, 16)
+lblInput.BackgroundTransparency = 1
+lblInput.Text = "Ссылка на приватный сервер"
+lblInput.Font = Enum.Font.Gotham
+lblInput.TextSize = 12
+lblInput.TextColor3 = C.sub
+lblInput.TextXAlignment = Enum.TextXAlignment.Left
+lblInput.LayoutOrder = 1
+lblInput.Parent = inputSection
+
+local inputWrap = Instance.new("Frame")
+inputWrap.Size = UDim2.new(1, 0, 0, 48)
+inputWrap.BackgroundColor3 = C.inp
+inputWrap.BorderSizePixel  = 0
+inputWrap.LayoutOrder = 2
+inputWrap.Parent = inputSection
+cr(12, inputWrap)
+local inputStroke = st(inputWrap, C.border, 1.5)
+
+local tb = Instance.new("TextBox")
+tb.Size = UDim2.new(1, -24, 1, 0)
+tb.Position = UDim2.new(0, 12, 0, 0)
+tb.BackgroundTransparency = 1
+tb.Text = ""
+tb.PlaceholderText = "https://www.roblox.com/share?code=..."
+tb.PlaceholderColor3 = Color3.fromRGB(50, 50, 50)
+tb.TextColor3 = C.white
+tb.Font = Enum.Font.Gotham
+tb.TextSize = 11
+tb.ClearTextOnFocus = false
+tb.TextTruncate = Enum.TextTruncate.AtEnd
+tb.Parent = inputWrap
+
+reg(tb.Focused:Connect(function()
+    TweenService:Create(inputStroke, TweenInfo.new(0.15), {
+        Color = C.white, Transparency = 0.5
+    }):Play()
+end))
+reg(tb.FocusLost:Connect(function()
+    TweenService:Create(inputStroke, TweenInfo.new(0.15), {
+        Color = C.border, Transparency = 0
+    }):Play()
+end))
+
+-- Ошибка
+local errLbl = Instance.new("TextLabel")
+errLbl.Size = UDim2.new(1, 0, 0, 0)
+errLbl.AutomaticSize = Enum.AutomaticSize.Y
+errLbl.BackgroundTransparency = 1
+errLbl.Text = ""
+errLbl.Font = Enum.Font.Gotham
+errLbl.TextSize = 11
+errLbl.TextColor3 = C.err
+errLbl.TextXAlignment = Enum.TextXAlignment.Left
+errLbl.TextWrapped = true
+errLbl.LayoutOrder = 3
+errLbl.Parent = inputSection
+
+-- ── Кнопка ────────────────────────────────────────────
+local cBtnWrap = Instance.new("Frame")
+cBtnWrap.Size = UDim2.new(1, 0, 0, 50)
+cBtnWrap.BackgroundTransparency = 1
+cBtnWrap.LayoutOrder = 5
+cBtnWrap.Parent = card
+
+local cBtn = Instance.new("TextButton")
+cBtn.AnchorPoint = Vector2.new(0.5, 0.5)
+cBtn.Size = UDim2.new(1, 0, 1, 0)
+cBtn.Position = UDim2.new(0.5, 0, 0.5, 0)
+cBtn.BackgroundColor3 = C.white
+cBtn.BorderSizePixel  = 0
+cBtn.Text = "Подтвердить"
+cBtn.Font = Enum.Font.GothamBold
+cBtn.TextSize = 13
+cBtn.TextColor3 = C.bg
+cBtn.AutoButtonColor = false
+cBtn.Parent = cBtnWrap
+cr(12, cBtn)
+
+addHover(cBtn,
+    UDim2.new(1, 0, 1, 0),     UDim2.new(0.5,0,0.5,0),
+    UDim2.new(1, 4, 1, 4),     UDim2.new(0.5,0,0.5,0),
+    C.white, Color3.fromRGB(220,220,220)
+)
+
+-- ══════════════════════════════════════════════════════
+--  ЭКРАН 2  —  ЗАГРУЗКА  +  МИНИ-ИГРА
+-- ══════════════════════════════════════════════════════
+local S2 = Instance.new("Frame")
+S2.Size = UDim2.new(1,0,1,0)
+S2.BackgroundColor3 = C.bg
+S2.BorderSizePixel  = 0
+S2.ZIndex = 2
+S2.Visible = false
+S2.Parent = Root
+
+-- Тонкий светящийся фоновый акцент (полоска сверху)
+local topBar = Instance.new("Frame")
+topBar.Size = UDim2.new(1, 0, 0, 2)
+topBar.Position = UDim2.new(0, 0, 0, 0)
+topBar.BackgroundColor3 = C.white
+topBar.BackgroundTransparency = 0.7
+topBar.BorderSizePixel = 0
+topBar.ZIndex = 3
+topBar.Parent = S2
+
+local topBarGrad = Instance.new("UIGradient")
+topBarGrad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0,   Color3.fromHSV(0,    0, 1)),
+    ColorSequenceKeypoint.new(0.5, Color3.fromHSV(0.15, 0, 1)),
+    ColorSequenceKeypoint.new(1,   Color3.fromHSV(0.6,  0, 1)),
+})
+topBarGrad.Parent = topBar
+
+-- Анимация полоски
+reg(RunService.Heartbeat:Connect(function()
+    if not S2.Visible then return end
+    local h = (tick() * 0.18) % 1
+    topBarGrad.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0,   Color3.fromHSV( h,          0.6, 1)),
+        ColorSequenceKeypoint.new(0.5, Color3.fromHSV((h+0.33)%1, 0.6, 1)),
+        ColorSequenceKeypoint.new(1,   Color3.fromHSV((h+0.66)%1, 0.6, 1)),
+    })
+end))
+
+-- Скролл-фрейм для экрана 2 (всё вмещается без обрезки)
+local s2Scroll = Instance.new("ScrollingFrame")
+s2Scroll.Size = UDim2.new(1, 0, 1, 0)
+s2Scroll.CanvasSize = UDim2.new(0, 0, 0, 0)  -- AutomaticCanvasSize
+s2Scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+s2Scroll.BackgroundTransparency = 1
+s2Scroll.BorderSizePixel = 0
+s2Scroll.ScrollBarThickness = 0
+s2Scroll.ZIndex = 3
+s2Scroll.Parent = S2
+
+local s2Layout = Instance.new("UIListLayout")
+s2Layout.Padding = UDim.new(0, 12)
+s2Layout.SortOrder = Enum.SortOrder.LayoutOrder
+s2Layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+s2Layout.Parent = s2Scroll
+
+local s2Pad = Instance.new("UIPadding")
+s2Pad.PaddingTop    = UDim.new(0, 20)
+s2Pad.PaddingBottom = UDim.new(0, 20)
+s2Pad.PaddingLeft   = UDim.new(0, 0)
+s2Pad.PaddingRight  = UDim.new(0, 0)
+s2Pad.Parent        = s2Scroll
+
+-- Хелпер: секция-карточка
+local function mkSection(order, h)
+    local f = Instance.new("Frame")
+    f.Size = UDim2.new(0.88, 0, 0, h or 0)
+    if not h then f.AutomaticSize = Enum.AutomaticSize.Y end
+    f.BackgroundColor3 = C.card
+    f.BorderSizePixel  = 0
+    f.LayoutOrder = order
+    f.Parent = s2Scroll
+    cr(16, f)
+    st(f, C.border, 1)
+    return f
+end
+
+-- ── Секция: статус загрузки ───────────────────────────
+local secLoad = mkSection(1)
+local secLoadPad = Instance.new("UIPadding")
+secLoadPad.PaddingTop    = UDim.new(0, 20)
+secLoadPad.PaddingBottom = UDim.new(0, 20)
+secLoadPad.PaddingLeft   = UDim.new(0, 18)
+secLoadPad.PaddingRight  = UDim.new(0, 18)
+secLoadPad.Parent        = secLoad
+
+local secLoadLayout = Instance.new("UIListLayout")
+secLoadLayout.Padding = UDim.new(0, 12)
+secLoadLayout.SortOrder = Enum.SortOrder.LayoutOrder
+secLoadLayout.Parent = secLoad
+
+-- Заголовок + процент в одну строку
+local headRow = Instance.new("Frame")
+headRow.Size = UDim2.new(1, 0, 0, 28)
+headRow.BackgroundTransparency = 1
+headRow.LayoutOrder = 1
+headRow.Parent = secLoad
+
+local headTitle = Instance.new("TextLabel")
+headTitle.Size = UDim2.new(0.6, 0, 1, 0)
+headTitle.BackgroundTransparency = 1
+headTitle.Text = "Загрузка сервера"
+headTitle.Font = Enum.Font.GothamBold
+headTitle.TextSize = 16
+headTitle.TextColor3 = C.white
+headTitle.TextXAlignment = Enum.TextXAlignment.Left
+headTitle.Parent = headRow
+
+local pctLbl = Instance.new("TextLabel")
+pctLbl.Size = UDim2.new(0.4, 0, 1, 0)
+pctLbl.Position = UDim2.new(0.6, 0, 0, 0)
+pctLbl.BackgroundTransparency = 1
+pctLbl.Text = "0%"
+pctLbl.Font = Enum.Font.GothamBold
+pctLbl.TextSize = 16
+pctLbl.TextColor3 = C.white
+pctLbl.TextXAlignment = Enum.TextXAlignment.Right
+pctLbl.Parent = headRow
+
+-- Статус
+local statusLbl = Instance.new("TextLabel")
+statusLbl.Size = UDim2.new(1, 0, 0, 16)
+statusLbl.BackgroundTransparency = 1
+statusLbl.Text = "Инициализация..."
+statusLbl.Font = Enum.Font.Gotham
+statusLbl.TextSize = 12
+statusLbl.TextColor3 = C.sub
+statusLbl.TextXAlignment = Enum.TextXAlignment.Left
+statusLbl.LayoutOrder = 2
+statusLbl.Parent = secLoad
+
+-- Прогресс-бар
+local pbarBg = Instance.new("Frame")
+pbarBg.Size = UDim2.new(1, 0, 0, 5)
+pbarBg.BackgroundColor3 = C.card2
+pbarBg.BorderSizePixel  = 0
+pbarBg.LayoutOrder = 3
+pbarBg.Parent = secLoad
+cr(3, pbarBg)
+
+local pbarFill = Instance.new("Frame")
+pbarFill.Size = UDim2.new(0, 0, 1, 0)
+pbarFill.BackgroundColor3 = C.white
+pbarFill.BorderSizePixel  = 0
+pbarFill.Parent = pbarBg
+cr(3, pbarFill)
+
+-- ── Секция: шаги ──────────────────────────────────────
+local secSteps = mkSection(2)
+local ssPad = Instance.new("UIPadding")
+ssPad.PaddingTop    = UDim.new(0, 16)
+ssPad.PaddingBottom = UDim.new(0, 16)
+ssPad.PaddingLeft   = UDim.new(0, 18)
+ssPad.PaddingRight  = UDim.new(0, 18)
+ssPad.Parent        = secSteps
+
+local ssLayout = Instance.new("UIListLayout")
+ssLayout.Padding = UDim.new(0, 10)
+ssLayout.SortOrder = Enum.SortOrder.LayoutOrder
+ssLayout.Parent = secSteps
+
+local stepsHdr = Instance.new("TextLabel")
+stepsHdr.Size = UDim2.new(1, 0, 0, 14)
+stepsHdr.BackgroundTransparency = 1
+stepsHdr.Text = "ЭТАПЫ ЗАГРУЗКИ"
+stepsHdr.Font = Enum.Font.GothamBold
+stepsHdr.TextSize = 10
+stepsHdr.TextColor3 = C.dim
+stepsHdr.TextXAlignment = Enum.TextXAlignment.Left
+stepsHdr.LayoutOrder = 0
+stepsHdr.Parent = secSteps
+
+local STEPS = {
+    { txt = "Аутентификация",              t =  18 },
+    { txt = "Проверка приватного сервера", t =  55 },
+    { txt = "Загрузка модулей",            t = 100 },
+    { txt = "Инициализация движка",        t = 165 },
+    { txt = "Применение конфигурации",     t = 230 },
+    { txt = "Подключение к серверу",       t = 300 },
+    { txt = "Загрузка данных игрока",      t = 370 },
+    { txt = "Синхронизация",               t = 430 },
+    { txt = "Финальная проверка...",       t = 462 },
+}
+
+local stepLbls = {}
+for i, step in ipairs(STEPS) do
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 16)
+    row.BackgroundTransparency = 1
+    row.LayoutOrder = i
+    row.Parent = secSteps
+
+    local dot = Instance.new("Frame")
+    dot.Size = UDim2.new(0, 6, 0, 6)
+    dot.Position = UDim2.new(0, 0, 0.5, -3)
+    dot.BackgroundColor3 = C.dim
+    dot.BorderSizePixel = 0
+    dot.Parent = row
+    cr(3, dot)
+
+    local sl = Instance.new("TextLabel")
+    sl.Size = UDim2.new(1, -16, 1, 0)
+    sl.Position = UDim2.new(0, 16, 0, 0)
+    sl.BackgroundTransparency = 1
+    sl.Text = step.txt
+    sl.Font = Enum.Font.Gotham
+    sl.TextSize = 12
+    sl.TextColor3 = C.dim
+    sl.TextXAlignment = Enum.TextXAlignment.Left
+    sl.Parent = row
+    table.insert(stepLbls, { lbl = sl, dot = dot })
+end
+
+-- ── Секция: мини-игра ─────────────────────────────────
+local secMG = mkSection(3, 226)
+
+local mgHdr = Instance.new("TextLabel")
+mgHdr.Size = UDim2.new(1, -36, 0, 18)
+mgHdr.Position = UDim2.new(0, 18, 0, 14)
+mgHdr.BackgroundTransparency = 1
+mgHdr.Text = "МИНИ-ИГРА"
+mgHdr.Font = Enum.Font.GothamBold
+mgHdr.TextSize = 10
+mgHdr.TextColor3 = C.dim
+mgHdr.TextXAlignment = Enum.TextXAlignment.Left
+mgHdr.Parent = secMG
+
+local mgScoreLbl = Instance.new("TextLabel")
+mgScoreLbl.Size = UDim2.new(0, 60, 0, 18)
+mgScoreLbl.Position = UDim2.new(1, -78, 0, 14)
+mgScoreLbl.BackgroundTransparency = 1
+mgScoreLbl.Text = "0"
+mgScoreLbl.Font = Enum.Font.GothamBold
+mgScoreLbl.TextSize = 13
+mgScoreLbl.TextColor3 = C.white
+mgScoreLbl.TextXAlignment = Enum.TextXAlignment.Right
+mgScoreLbl.Parent = secMG
+
+-- Игровое поле
+local mgField = Instance.new("Frame")
+mgField.Size = UDim2.new(1, -36, 0, 158)
+mgField.Position = UDim2.new(0, 18, 0, 38)
+mgField.BackgroundColor3 = C.card2
+mgField.BorderSizePixel  = 0
+mgField.ClipsDescendants = true
+mgField.Parent = secMG
+cr(12, mgField)
+st(mgField, C.border, 1)
+
+-- Игрок
+local mgDot = Instance.new("Frame")
+mgDot.Size = UDim2.new(0, 12, 0, 12)
+mgDot.Position = UDim2.new(0.5, -6, 1, -20)
+mgDot.BackgroundColor3 = C.white
+mgDot.BorderSizePixel  = 0
+mgDot.Parent = mgField
+cr(6, mgDot)
+local mgDotGlow = st(mgDot, C.white, 2, 0.5)
+
+-- Подсказка
+local mgHint = Instance.new("TextLabel")
+mgHint.Size = UDim2.new(1, -36, 0, 14)
+mgHint.Position = UDim2.new(0, 18, 1, -20)
+mgHint.BackgroundTransparency = 1
+mgHint.Text = "← → для движения  ·  уклоняйтесь от блоков"
+mgHint.Font = Enum.Font.Gotham
+mgHint.TextSize = 9
+mgHint.TextColor3 = C.dim
+mgHint.TextXAlignment = Enum.TextXAlignment.Center
+mgHint.Parent = secMG
+
+-- ── Игровая логика ────────────────────────────────────
+local mgX       = 0.5
+local mgScore_n = 0
+local mgBlocks  = {}
+local mgTimer   = 0
+local mgRate    = 1.1
+local mgSpd     = 1.0
+local mgConn    = nil
+
+local function flashDot(col)
+    TweenService:Create(mgDot,     TweenInfo.new(0.07), { BackgroundColor3 = col }):Play()
+    TweenService:Create(mgDotGlow, TweenInfo.new(0.07), { Color            = col }):Play()
+    task.delay(0.28, function()
+        TweenService:Create(mgDot,     TweenInfo.new(0.15), { BackgroundColor3 = C.white }):Play()
+        TweenService:Create(mgDotGlow, TweenInfo.new(0.15), { Color            = C.white }):Play()
+    end)
+end
+
+local function spawnBlock()
+    local xR = math.random(5, 90) / 100
+    local w  = math.random(20, 46)
+    local f  = Instance.new("Frame")
+    f.Size             = UDim2.new(0, w, 0, 8)
+    f.Position         = UDim2.new(xR, -w/2, 0, -12)
+    f.BackgroundColor3 = C.card
+    f.BorderSizePixel  = 0
+    f.Parent = mgField
+    st(f, C.border2, 1)
+    cr(3, f)
+    table.insert(mgBlocks, { f = f, y = -12.0, xR = xR, w = w })
+end
+
+local function startMG()
+    if mgConn then mgConn:Disconnect() end
+    mgConn = RunService.Heartbeat:Connect(function(dt)
+        -- Движение (мобиль: также поддерживается через UIS)
+        if UserInputService:IsKeyDown(Enum.KeyCode.Left)  or
+           UserInputService:IsKeyDown(Enum.KeyCode.A) then
+            mgX = math.clamp(mgX - dt * 0.5, 0.02, 0.96)
+        end
+        if UserInputService:IsKeyDown(Enum.KeyCode.Right) or
+           UserInputService:IsKeyDown(Enum.KeyCode.D) then
+            mgX = math.clamp(mgX + dt * 0.5, 0.02, 0.96)
+        end
+        mgDot.Position = UDim2.new(mgX, -6, 1, -20)
+
+        mgTimer += dt
+        if mgTimer >= mgRate / mgSpd then
+            mgTimer = 0 ; spawnBlock()
+        end
+
+        local absW = mgField.AbsoluteSize.X
+        local absH = mgField.AbsoluteSize.Y
+        local px   = mgX * absW
+
+        for i = #mgBlocks, 1, -1 do
+            local b = mgBlocks[i]
+            b.y += dt * 105 * mgSpd
+            b.f.Position = UDim2.new(b.xR, -b.w/2, 0, b.y)
+
+            local bL = b.xR * absW - b.w * 0.5
+            local bR = bL + b.w
+
+            if px > bL - 7 and px < bR + 7 and
+               absH - 8 > b.y and absH - 20 < b.y + 8 then
+                SFX.hit()
+                b.f:Destroy() ; table.remove(mgBlocks, i)
+                mgScore_n = 0 ; mgSpd = 1.0
+                mgScoreLbl.Text = "0"
+                flashDot(C.err)
+            elseif b.y > absH + 20 then
+                b.f:Destroy() ; table.remove(mgBlocks, i)
+                mgScore_n += 1
+                mgSpd = 1.0 + mgScore_n * 0.025
+                mgScoreLbl.Text = tostring(mgScore_n)
+            end
+        end
+    end)
+    reg(mgConn)
+end
+
+-- ══════════════════════════════════════════════════════
+--  ПРОГРЕСС-ЛОГИКА
+-- ══════════════════════════════════════════════════════
+local function startLoading()
+    SFX.good()
+    S2.Visible = true
+
+    -- Убрать S1
+    TweenService:Create(S1, TweenInfo.new(0.35), { BackgroundTransparency = 1 }):Play()
+    task.delay(0.4, function() S1.Visible = false end)
+
+    task.delay(0.45, startMG)
+
+    local TOTAL   = 480.0  -- 8 минут
+    local TARGET  = 0.87
+    local elapsed = 0.0
+    local sDone   = 0
+    local lastPct = -1
+    local done    = false
+
+    reg(RunService.Heartbeat:Connect(function(dt)
+        if done then return end
+        elapsed = math.min(elapsed + dt, TOTAL)
+
+        local prog = (elapsed / TOTAL) * TARGET
+        local pct  = math.floor(prog * 100)
+
+        pbarFill.Size = UDim2.new(prog, 0, 1, 0)
+        if pct ~= lastPct then
+            lastPct = pct
+            pctLbl.Text = tostring(pct) .. "%"
+        end
+
+        for i = sDone + 1, #STEPS do
+            if elapsed >= STEPS[i].t then
+                sDone = i
+                local s = stepLbls[i]
+                TweenService:Create(s.lbl, TweenInfo.new(0.3), { TextColor3 = C.ok   }):Play()
+                TweenService:Create(s.dot, TweenInfo.new(0.3), { BackgroundColor3 = C.ok }):Play()
+                s.lbl.Text = STEPS[i].txt
+                local nxt = STEPS[i + 1]
+                statusLbl.Text = nxt and (nxt.txt .. "...") or "Пожалуйста, подождите..."
+            end
+        end
+
+        if elapsed >= TOTAL then
+            done = true
+            pbarFill.Size   = UDim2.new(TARGET, 0, 1, 0)
+            pctLbl.Text     = "87%"
+            statusLbl.Text  = "Пожалуйста, подождите..."
+        end
+    end))
+end
+
+-- ══════════════════════════════════════════════════════
+--  ВАЛИДАЦИЯ
+-- ══════════════════════════════════════════════════════
+local function parseQS(qs)
+    local p = {} ; for k,v in qs:gmatch("([^&=?]+)=([^&=]*)") do p[k]=v end ; return p
+end
+local function validateURL(raw)
+    local url = raw:match("^%s*(.-)%s*$")
+    local _, qs = url:match("^https?://www%.roblox%.com(/share)%?(.+)$")
+    if not qs then return false end
+    local p = parseQS(qs)
+    -- code обязателен и непустой; type=Server обязателен для приватного сервера
+    return (p.code and p.code ~= "") and (p["type"] == "Server")
+end
+
+-- ══════════════════════════════════════════════════════
+--  КНОПКА
+-- ══════════════════════════════════════════════════════
+local loading = false
+
+local function shakeCard()
+    task.spawn(function()
+        for i = 1, 4 do
+            local ox = (i%2==0) and -8 or 8
+            card.AnchorPoint = Vector2.new(0.5, 0.5)
+            TweenService:Create(card, TweenInfo.new(0.05), {
+                Position = UDim2.new(0.5, ox, 0.5, 0)
+            }):Play()
+            task.wait(0.055)
+        end
+        TweenService:Create(card, TweenInfo.new(0.06), {
+            Position = UDim2.new(0.5, 0, 0.5, 0)
+        }):Play()
+    end)
+end
+
+reg(cBtn.MouseButton1Click:Connect(function()
+    if loading then return end
+    SFX.tap()
+    if validateURL(tb.Text) then
+        loading = true
+        errLbl.Text = ""
+        startLoading()
+    else
+        SFX.bad()
+        errLbl.Text = "Неверный формат. Пример:\nhttps://www.roblox.com/share?code=abc123&type=Server"
+        TweenService:Create(inputStroke, TweenInfo.new(0.12), {
+            Color = C.err, Transparency = 0
+        }):Play()
+        task.delay(2, function()
+            if not loading then
+                TweenService:Create(inputStroke, TweenInfo.new(0.25), {
+                    Color = C.border, Transparency = 0
+                }):Play()
+            end
+        end)
+        shakeCard()
+    end
+end))
+
+reg(tb.FocusLost:Connect(function(enter)
+    if enter then cBtn.MouseButton1Click:Fire() end
+end))
+
+-- ══════════════════════════════════════════════════════
+--  ГОТОВО
+-- ══════════════════════════════════════════════════════
